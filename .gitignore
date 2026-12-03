@@ -1,0 +1,18 @@
+# secrets and personal data: never commit
+telegram.json
+telegram.tmp
+*.env
+.env*
+*.pem
+*.key
+.private-terms
+journal*.csv
+cache/
+*.log
+*.htm
+*.html
+*.xlsx
+.claude/
+# build
+.venv/
+__pycache__/

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Blocks commits containing secrets, private files, or anything listed in .private-terms (local, ignored).
+fail=0
+no() { echo "BLOCKED: $1" >&2; fail=1; }
+root="$(git rev-parse --show-toplevel)"
+while IFS= read -r -d '' f; do
+  case "$f" in
+    telegram.json|telegram.tmp|.private-terms|journal*.csv|cache/*|.env*|*.env|*.pem|*.key) no "private file $f"; continue;;
+  esac
+  body="$(git show ":$f" | tr -d '\0')"
+  grep -qE '[0-9]{8,10}:[A-Za-z0-9_-]{35}' <<<"$body" && no "$f contains a Telegram token"
+  grep -qE 'gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40}|sk-[A-Za-z0-9_-]{30}|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY' <<<"$body" && no "$f contains a credential"
+  grep -qE '/(home|Users)/[a-z]+/' <<<"$body" && no "$f contains a home directory path"
+  if [ -s "$root/.private-terms" ]; then grep -qiFf "$root/.private-terms" <<<"$body" && no "$f contains a private term"; fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+exit $fail
