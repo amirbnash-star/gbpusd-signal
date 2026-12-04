@@ -1,5 +1,7 @@
 """Scoring. Used unchanged by both the live signal and the backtest.
 Row t uses only information available at the CLOSE of hourly bar t."""
+import json
+from pathlib import Path
 import numpy as np, pandas as pd
 
 # Weights were chosen before seeing results; don't tune them against the backtest.
@@ -13,7 +15,27 @@ RR = 2.0              # target distance / stop distance
 MAX_HOURS = 24        # time exit
 COST_PIPS = 1.5       # spread + slippage, round trip
 K = 3                 # bars each side that confirm a swing
+SESSION_START, SESSION_END = 7, 17   # London hours when new trades are allowed
 PIP = 0.0001
+TUNABLE = ("THRESHOLD", "RR", "MAX_HOURS", "COST_PIPS", "SESSION_START", "SESSION_END")
+DEFAULTS = {k: globals()[k] for k in TUNABLE}
+SETTINGS = Path(__file__).parent / "data" / "strategy_settings.json"
+
+
+def load_settings():
+    """Apply the saved settings (changed only through /adjust, which keeps a history)."""
+    vals = dict(DEFAULTS)
+    if SETTINGS.exists():
+        vals.update(json.loads(SETTINGS.read_text())["current"])
+    globals().update(vals)
+    return vals
+
+
+def session_mask(index):
+    """True for bar CLOSE times inside the trading window, weekdays, not after Fri 15:00."""
+    lon = (index + pd.Timedelta(hours=1)).tz_convert("Europe/London")
+    h, wd = lon.hour, lon.dayofweek
+    return (h >= SESSION_START) & (h < SESSION_END) & (wd < 5) & ~((wd == 4) & (h >= 15))
 
 
 def atr(df, n=14):
@@ -117,7 +139,7 @@ def features(df, vol=None, rates=None, cot=None):
     lon = when.tz_convert("Europe/London")
     h, wd = lon.hour, lon.dayofweek
     o["session"] = np.select([h < 7, h < 12, h < 16, h < 21], ["Asia", "London", "London/NY overlap", "New York"], "After hours")
-    o["session_ok"] = (h >= 7) & (h < 17) & (wd < 5) & ~((wd == 4) & (h >= 15))
+    o["session_ok"] = session_mask(df.index)
     return o
 
 
@@ -129,9 +151,10 @@ def plan(direction, entry, row):
     return entry - direction * dist, entry + direction * dist * RR, dist
 
 
-def resolve(df, i, direction, entry, stop, target, max_bars=MAX_HOURS):
+def resolve(df, i, direction, entry, stop, target, max_bars=None):
     """Walk bars from i. If one bar touches both, the stop counts. Returns (R before costs, bars, how)."""
     risk = abs(entry - stop)
+    max_bars = max_bars or MAX_HOURS
     end = min(i + max_bars, len(df))
     for j in range(i, end):
         op, hi, lo = df.open.iloc[j], df.high.iloc[j], df.low.iloc[j]
@@ -144,3 +167,6 @@ def resolve(df, i, direction, entry, stop, target, max_bars=MAX_HOURS):
     if end - i < max_bars:
         return None, end - i, "open"
     return direction * (df.close.iloc[end - 1] - entry) / risk, end - i, "time"
+
+
+load_settings()

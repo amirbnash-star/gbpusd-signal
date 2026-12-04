@@ -6,8 +6,9 @@ import data, strategy as S
 OUT = Path(__file__).parent / "cache" / "edge.json"
 
 
-def run(df, f, thr=S.THRESHOLD, pick=None):
+def run(df, f, thr=None, pick=None):
     """One position at a time, entered at the next bar's open. pick(i)->direction overrides the score."""
+    thr = thr or S.THRESHOLD
     trades, i, n = [], 60 * 24, len(df)
     score, ok = f.score.to_numpy(), f.session_ok.to_numpy()
     while i < n - 1:
@@ -61,7 +62,7 @@ def main():
     h = res["last 40%"]
     proven = bool(h["lo"] > 0 and res["all"]["lo"] > 0 and beat <= .05 and not data.WARN)
     print("\nEDGE:", "supported by this test" if proven else "NOT PROVEN - signals should be paper traded (demo account)")
-    OUT.write_text(json.dumps(dict(proven=proven, all=res["all"], holdout=h, coinflip=float(np.mean(rnd)), run=str(pd.Timestamp.now("UTC")))))
+    OUT.write_text(json.dumps(dict(settings={k: getattr(S, k) for k in S.TUNABLE}, proven=proven, all=res["all"], holdout=h, coinflip=float(np.mean(rnd)), run=str(pd.Timestamp.now("UTC")))))
     for w in data.WARN: print("!", w)
 
 

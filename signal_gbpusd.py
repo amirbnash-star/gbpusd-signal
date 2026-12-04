@@ -7,6 +7,7 @@ import data, strategy as S
 
 HERE = Path(__file__).parent
 JOURNAL = HERE / "journal.csv"
+NEWS_BLOCK_H = 4      # no new trades this close to high-impact news (not backtested: no free news history)
 COLS = ["time", "dir", "entry", "stop", "target", "lots", "score", "verdict"]
 
 
@@ -27,14 +28,14 @@ def blockers(events, now, row, quote_age_min):
     lon = now.tz_convert("Europe/London")
     if lon.day_of_week >= 5:
         b.append("weekend")
-    elif not (7 <= lon.hour < 17) or (lon.day_of_week == 4 and lon.hour >= 15):
-        b.append("outside 07:00-17:00 London (Fri 15:00): thin liquidity, wide spread")
+    elif not (S.SESSION_START <= lon.hour < S.SESSION_END) or (lon.day_of_week == 4 and lon.hour >= 15):
+        b.append(f"outside {S.SESSION_START:02d}:00-{S.SESSION_END:02d}:00 London (Fri 15:00): the strategy's trading window")
     if events is None:
         b.append("economic calendar unavailable: cannot rule out a news release")
     for e in events or []:
         mins = (e["t"] - now).total_seconds() / 60
-        if -30 <= mins <= 120:
-            b.append(f"high-impact news within 2h: {e['country']} {e['title']}")
+        if -30 <= mins <= NEWS_BLOCK_H * 60:
+            b.append(f"high-impact news within {NEWS_BLOCK_H}h: {e['country']} {e['title']} at {e['t'].tz_convert('Europe/London'):%H:%M}")
     if np.isfinite(row.rvol) and row.rvol < 0.5:
         b.append(f"futures volume only {row.rvol:.0%} of normal for this hour")
     return b
@@ -139,6 +140,8 @@ def short(e, levels=False):
               f"If stopped: -{e['loss']:.2f} {e['ccy']} at most, barring slippage or gaps | at TP: about +{e['gain']:.2f}",
               f"Margin: {e['margin']:.2f} {e['ccy']}"]
         if live:
+            if time_exit(e["now"]) - e["now"] > pd.Timedelta(hours=S.MAX_HOURS + 1):
+                o.append("If not closed by Friday night it is held over the weekend: Monday's open can jump past the stop")
             o += [f"Valid until: {lon.floor('h') + pd.Timedelta(hours=1):%H:%M} London",
                   f"Close by: {time_exit(e['now']):%a %d %b %H:%M} London if neither is hit",
                   f"Skip if: price is outside the zone or spread is over {S.COST_PIPS} pips"]
@@ -155,7 +158,7 @@ def short(e, levels=False):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("command", nargs="?", default="signal", choices=["signal", "backtest", "review", "bot", "bot-setup"])
+    p.add_argument("command", nargs="?", default="signal", choices=["signal", "backtest", "review", "bot", "bot-setup", "start", "stop"])
     p.add_argument("--balance", type=float, help="account balance")
     p.add_argument("--risk", type=float, default=0.5, help="%% of balance to lose if stopped (max 2)")
     p.add_argument("--lot", type=float, help="use this lot size instead of --risk")
@@ -169,6 +172,8 @@ def main():
         import backtest; return backtest.main()
     if a.command == "review":
         return print(review_text())
+    if a.command in ("start", "stop"):
+        import bot; return bot.start(a.price) if a.command == "start" else bot.stop()
     if a.command.startswith("bot"):
         import bot; return bot.setup() if a.command == "bot-setup" else bot.run()
     if not a.balance:

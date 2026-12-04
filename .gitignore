@@ -16,3 +16,4 @@ cache/
 # build
 .venv/
 __pycache__/
+data/
